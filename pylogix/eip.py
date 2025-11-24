@@ -36,7 +36,7 @@ if not is_micropython():
 # noinspection PyMethodMayBeStatic
 class PLC(object):
     __slots__ = ('IPAddress', 'Port', 'ProcessorSlot', 'SocketTimeout', 'Micro800', 'Route', 'conn', 'Offset', 'UDT',
-                 'UDTByName', 'KnownTags', 'TagList', 'ProgramNames', 'StringID', 'StringEncoding', 'CIPTypes', "callback",
+                 'UDTByName', 'KnownTags', 'TagList', 'ProgramNames', 'StringID', 'StringEncoding', 'WStringID', 'WStringEncoding', 'CIPTypes', "callback",
                  'element_count', 'msg_values')
 
     def __init__(self, ip_address="", slot=0, timeout=5.0, Micro800=False, port=44818):
@@ -62,6 +62,8 @@ class PLC(object):
         self.ProgramNames = []
         self.StringID = 0x0fce
         self.StringEncoding = 'utf-8'
+        self.WStringID = 0x3f9f
+        self.WStringEncoding = 'utf-16-le'
         self.CIPTypes = {0x00: (1, "UNKNOWN", '<B'),
                          0xa0: (88, "STRUCT", '<B'),
                          0xc0: (8, "DT", '<Q'),
@@ -618,10 +620,15 @@ class PLC(object):
             values = self._convert_write_data(base_tag, data_type, values)
 
             # handle sending write data
+            try:
+                data_id = self.KnownTags[base_tag][2]
+            except Exception:
+                data_id = None
+
             if len(values) > 1:
                 # write requires multiple packets
                 for w in values:
-                    request = self._add_frag_write_service(count, ioi, w, data_type)
+                    request = self._add_frag_write_service(count, ioi, w, data_type, data_id)
                     status, ret_data = self.conn.send(request)
                     self.Offset += len(w) * self.CIPTypes[data_type][0]
             else:
@@ -634,7 +641,7 @@ class PLC(object):
                         request = self._add_mod_write_service(ioi, data_type, high[i], low[i])
                         status, ret_data = self.conn.send(request)
                 else:
-                    request = self._add_write_service(ioi, values[0], data_type)
+                    request = self._add_write_service(ioi, values[0], data_type, data_id)
 
                     status, ret_data = self.conn.send(request)
 
@@ -670,6 +677,11 @@ class PLC(object):
             else:
                 dt_size = self.CIPTypes[160][0]
                 data_type = 0
+
+            try:
+                data_id = self.KnownTags[base_tag][2]
+            except Exception:
+                data_id = None
 
             typ = type(wd[1])
             value = typ(wd[1])
@@ -712,7 +724,7 @@ class PLC(object):
                     service_segments.extend(temp_segments)
             else:
                 ioi = self._build_ioi(tag_name, data_type)
-                write_service = self._add_write_service(ioi, value, data_type)
+                write_service = self._add_write_service(ioi, value, data_type, data_id)
                 write_values.append((wd[0], value))
                 next_request_size = service_segment_size + rsp_tag_size + 2
 
@@ -1290,7 +1302,7 @@ class PLC(object):
         read_service += pack('<I', self.Offset)
         return read_service
 
-    def _add_write_service(self, ioi, write_data, data_type):
+    def _add_write_service(self, ioi, write_data, data_type, data_id=None):
         """
         Add the write command stuff to the tagIOI
         """
@@ -1301,7 +1313,11 @@ class PLC(object):
 
         if data_type == 0xa0:
             type_len = 0x02
-            write_service += pack('<BBHH', data_type, type_len, self.StringID, len(write_data))
+            # 增加 wstring
+            if data_id == self.StringID:
+                write_service += pack('<BBHH', data_type, type_len, self.StringID, len(write_data))
+            elif data_id == self.WStringID:
+                write_service += pack('<BBHH', data_type, type_len, self.WStringID, len(write_data))
         else:
             type_len = 0x00
             write_service += pack('<BBH', data_type, type_len, len(write_data))
@@ -1310,7 +1326,11 @@ class PLC(object):
             if data_type == 0xca or data_type == 0xcb:
                 value = float(value)
             elif data_type == 0xa0:
-                value = self._make_standard_string(value)
+                # 增加 wstring 的编码
+                if data_id == self.StringID:
+                    value = self._make_standard_string(value)
+                elif data_id == self.WStringID:
+                    value = self._make_standard_wstring(value)
             elif data_type == 0xda or data_type == 0xd0:
                 value = self._make_special_string(value)
             try:
@@ -1348,7 +1368,7 @@ class PLC(object):
 
         return write_request
 
-    def _add_frag_write_service(self, count, ioi, write_data, data_type):
+    def _add_frag_write_service(self, count, ioi, write_data, data_type, data_id=None):
         """
         Add the fragmented write command stuff to the tagIOI
         """
@@ -1359,7 +1379,11 @@ class PLC(object):
 
         if data_type == 0xa0:
             request += pack('<BB', data_type, 0x02)
-            request += pack('<H', self.StringID)
+            # 增加 wstring
+            if data_id == self.StringID:
+                request += pack('<H', self.StringID)
+            elif data_id == self.WStringID:
+                request += pack('<H', self.WStringID)
         else:
             request += pack('<H', data_type)
         request += pack('<H', count)
@@ -1370,7 +1394,11 @@ class PLC(object):
             if data_type == 0xca or data_type == 0xcb:
                 value = float(value)
             elif data_type == 0xa0:
-                value = self._make_standard_string(value)
+                # 添加 wstring 的编码
+                if data_id == self.StringID:
+                    value = self._make_standard_string(value)
+                elif data_id == self.WStringID:
+                    value = self._make_standard_wstring(value)
             elif data_type == 0xda or data_type == 0xd0:
                 value = self._make_special_string(value)
             try:
@@ -1453,7 +1481,8 @@ class PLC(object):
         values = []
 
         data_size = self.CIPTypes[data_type][0]
-        num_bytes = len(data) - data_size
+        temp = len(data) - data_size
+        num_bytes = temp if temp > 0 else len(data)
         counter = 0
 
         # this is going to check if the data type was a struct
@@ -1461,7 +1490,13 @@ class PLC(object):
         if data_type == 0xa0:
             tmp = unpack_from('<h', data, 2)[0]
             if tmp != self.StringID:
-                d = data[4:4 + len(data)]
+                if tmp == self.WStringID:
+                    d = data[8:]
+                    values.append(str(d.decode(self.WStringEncoding)))
+                    self.Offset += len(data)
+                    return values
+
+                d = data[4:]
                 values.append(d)
                 self.Offset += len(data)
                 return values
@@ -1566,9 +1601,11 @@ class PLC(object):
             data_type = unpack_from('<B', ret_data, 50)[0]
             if data_type == 0xa0:
                 data_len = len(ret_data[54:])
+                data_id = unpack_from('<H', ret_data, 52)[0]
+                self.KnownTags[base_tag] = (data_type, data_len, data_id)
             else:
                 data_len = len(ret_data[52:])
-            self.KnownTags[base_tag] = (data_type, data_len)
+                self.KnownTags[base_tag] = (data_type, data_len)
             return tag, None, 0
         else:
             return tag, None, status
@@ -1658,6 +1695,10 @@ class PLC(object):
                     if struct_id == self.StringID:
                         name_length = unpack_from("<I", segment, 8)[0]
                         value = segment[12:12+name_length].decode(self.StringEncoding)
+                    elif struct_id == self.WStringID:
+                        # 增加 wstring
+                        # name_length = unpack_from("<I", segment, 8)[0]
+                        value = segment[12:].decode(self.WStringEncoding)
                     else:
                         value = segment[12:12+data_len]
                 elif data_type == 0xd3 or bit_of_word(tag_name):
@@ -1754,6 +1795,27 @@ class PLC(object):
         for _ in range(len(string), 84):
             work.append(0x00)
         return work
+
+    def _make_standard_wstring(self, wstring):
+        """
+        WString for Compact/Control Logix
+        """
+        work = []
+        string = wstring[:82]
+        # 获取字符串长度并编码
+        length_bytes = pack('<I', len(string))
+        # 将长度字节转换为整数列表
+        for byte in length_bytes:
+            work.append(byte)
+        # 将字符串本身转换为utf-16-le编码的字节
+        utf16_bytes = string.encode(self.WStringEncoding)
+        # 将字节转换为整数列表
+        for byte in utf16_bytes:
+            work.append(byte)
+        for _ in range(len(string), 84):
+            work.append(0x00)
+        return work
+
 
     def _make_special_string(self, string):
         """
