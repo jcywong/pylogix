@@ -116,6 +116,15 @@ class PLC(object):
 
         returns Response class (.TagName, .Value, .Status)
         """
+        # 支持 count 为元组（1~3 个元素），将 count 替换为元组元素的乘积
+        if isinstance(count, (list, tuple)):
+            if not (1 <= len(count) <= 3):
+                raise TypeError("count tuple must have 1 to 3 elements")
+            prod = 1
+            for c in count:
+                prod *= int(c)
+            count = prod
+
         if isinstance(tag, (list, tuple)):
             if len(tag) == 1:
                 if isinstance(tag[0], (list, tuple)):
