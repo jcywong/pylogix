@@ -831,8 +831,8 @@ class Connection(object):
                 try:
                     while True:
                         ret = s.recv(4096)
-                        context = unpack_from('<Q', ret, 14)[0]
-                        if context == 0x006d6f4d6948:
+                        context = unpack_from('<H', ret)[0]
+                        if context == 0x0063:
                             device = parse_procedural_parameter(ret)
                             if device.IPAddress:
                                 devices.append(device)
@@ -854,8 +854,8 @@ class Connection(object):
             try:
                 while True:
                     ret = s.recv(4096)
-                    context = unpack_from('<Q', ret, 14)[0]
-                    if context == 0x006d6f4d6948:
+                    context = unpack_from('<H', ret)[0]
+                    if context == 0x0063:
                         device = parse_procedural_parameter(ret)
                         if device.IPAddress:
                             devices.append(device)
